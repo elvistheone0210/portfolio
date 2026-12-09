@@ -64,7 +64,12 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;}
 .cover-title i{display:inline-block;font-style:normal;}
 .cover-rule{display:block;width:clamp(72px,9vw,140px);height:1px;background:var(--gold);margin:clamp(30px,5vh,56px) auto clamp(20px,3vh,32px);transform-origin:center;}
 .cover-role{font-family:var(--display);font-size:clamp(19px,1.8vw,28px);line-height:1.35;color:var(--soft);letter-spacing:.01em;}
-.cover-cue{justify-self:center;display:grid;justify-items:center;gap:12px;padding:6px 16px 0;text-decoration:none;font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--soft);}
+.cover{cursor:default;}
+.cover-gl{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:0;}
+.cover.gl-live .cover-gl{opacity:1;}
+.cover.gl-live .cover-mid{opacity:0;}
+@media print{.cover-gl{display:none;}.cover.gl-live .cover-mid{opacity:1;}}
+.cover-cue{position:relative;z-index:1;justify-self:center;display:grid;justify-items:center;gap:12px;padding:6px 16px 0;text-decoration:none;font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--soft);}
 .cover-cue i{position:relative;display:block;width:1px;height:clamp(36px,6vh,56px);background:var(--line);overflow:hidden;}
 .cover-cue i::after{content:'';position:absolute;left:0;top:0;width:1px;height:40%;background:var(--gold);}
 .cover-cue:hover{color:var(--ink);}
@@ -75,17 +80,11 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;}
   .cover-title .w{display:block;}
   .cover-role{font-size:20px;max-width:13em;margin:0 auto;}
 }
-/* cover reveal: letters surface out of a soft focus one by one, the gold rule opens from the centre,
-   then the role, dateline and scroll cue settle in; the cue's light keeps falling slowly */
+/* cover: the name is there from the first frame; one ripple opens the page (see the cover ripple script),
+   then the scroll cue settles in and its light keeps falling slowly */
 @media(prefers-reduced-motion:no-preference){
-  .cover-title i{animation:surface 1.5s var(--ease) both;animation-delay:calc(.2s + var(--i) * .065s);}
-  .cover-rule{animation:draw 1.3s var(--ease) 1s both;}
-  .cover-role{animation:fade 1.2s var(--ease) 1.25s both;}
-
-  .cover-cue{animation:fade 1.2s var(--ease) 1.8s both;}
-  .cover-cue i::after{animation:fall 2.6s cubic-bezier(.6,0,.3,1) 2.4s infinite both;}
-  @keyframes surface{from{opacity:0;transform:translateY(.22em);filter:blur(10px);}to{opacity:1;transform:none;filter:blur(0);}}
-  @keyframes draw{from{transform:scaleX(0);}to{transform:scaleX(1);}}
+  .cover-cue{animation:fade 1s var(--ease) .9s both;}
+  .cover-cue i::after{animation:fall 2.6s cubic-bezier(.6,0,.3,1) 1.6s infinite both;}
   @keyframes fade{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:none;}}
   @keyframes fall{from{transform:translateY(-100%);}to{transform:translateY(250%);}}
 }
@@ -726,6 +725,123 @@ html{color-scheme:dark;}
     var dx=e.clientX-sx, dy=e.clientY-sy; sx=null;
     if(Math.abs(dx)>50 && Math.abs(dx)>Math.abs(dy)) show(i+(dx<0?1:-1),1);
   });
+})();
+</script>
+<script>
+// Cover ripple: seven slow rings open the page from the centre of the name; after that the pointer
+// drags rings through the type like a finger through still water.
+// The type is redrawn into a WebGL texture only while rings are alive; at rest the real HTML text shows.
+(function(){
+  var cover=document.querySelector('.cover');
+  if(!cover||!window.matchMedia||!matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
+  var cv=document.createElement('canvas'); cv.className='cover-gl'; cv.setAttribute('aria-hidden','true');
+  var gl=cv.getContext('webgl',{alpha:false,antialias:false,depth:false,preserveDrawingBuffer:false});
+  var probe=document.createElement('canvas').getContext('2d');
+  if(!gl||!probe||!('fontBoundingBoxAscent' in probe.measureText('E'))) return;
+  var N=24;
+  var vs='attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
+  var fs='precision mediump float;uniform sampler2D t;uniform vec2 res;uniform float now,dpr;uniform vec4 d['+N+'];uniform vec4 k['+N+'];'+
+    'void main(){vec2 p=vec2(gl_FragCoord.x,res.y-gl_FragCoord.y);vec2 o=vec2(0.);'+
+    'for(int i=0;i<'+N+';i++){vec4 q=d[i];vec4 f=k[i];float age=now-q.z;if(q.w<=0.||age<0.||age>f.y)continue;'+
+    'vec2 v=p-q.xy;float r=length(v)+.001;float x=(r-age*f.z*dpr)/(f.w*dpr);'+
+    'float e=exp(-x*x)*exp(-age*f.x)*q.w*(1.-smoothstep(f.y*.7,f.y,age));o+=v/r*sin(x*4.)*e;}'+
+    'float a=20.*dpr;vec2 px=1./res;vec2 s=o*a;'+
+    'vec3 c=vec3(texture2D(t,(p+s*1.22)*px).r,texture2D(t,(p+s)*px).g,texture2D(t,(p+s*.8)*px).b);'+
+    'float l=length(o);float h=l>.0001?max(0.,dot(o/l,vec2(-.6,-.8))):0.;'+
+    'c+=vec3(1.,.9,.74)*h*min(l,1.)*.1;gl_FragColor=vec4(c,1.);}';
+  function sh(type,src){var s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s;}
+  var pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);
+  if(!gl.getProgramParameter(pr,gl.LINK_STATUS)) return;
+  gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+  var aLoc=gl.getAttribLocation(pr,'a');gl.enableVertexAttribArray(aLoc);gl.vertexAttribPointer(aLoc,2,gl.FLOAT,false,0,0);
+  var tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+  [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T].forEach(function(k){gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);});
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  var U={res:gl.getUniformLocation(pr,'res'),now:gl.getUniformLocation(pr,'now'),dpr:gl.getUniformLocation(pr,'dpr'),d:gl.getUniformLocation(pr,'d'),k:gl.getUniformLocation(pr,'k')};
+  cover.insertBefore(cv,cover.firstChild);
+
+  var src=document.createElement('canvas'),ctx=src.getContext('2d');
+  var dpr=1,dirty=true,ready=false,drops=[],raf=0,t0=performance.now(),last=null,buf=new Float32Array(N*4),kbuf=new Float32Array(N*4);
+  // the opening: seven slow rings from the centre of the name; visitor ripples wait until it has settled
+  var RINGS=7,GAP=.13,intro=true,introEnd=0;
+  function clock(){return (performance.now()-t0)/1000;}
+  // wait for the display face so the type can be copied faithfully; then the rings open the page
+  var fontsReady=document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve();
+  fontsReady.then(function(){
+    ready=true;
+    setTimeout(function(){
+      var r=cover.getBoundingClientRect(),t=cover.querySelector('.cover-title');
+      if(!t||document.hidden||r.bottom<=0||r.top>=innerHeight){intro=false;return;}
+      if(dirty) paint();
+      var b=t.getBoundingClientRect(),c=cv.getBoundingClientRect(),now=clock();
+      var x=(b.left+b.width/2-c.left)*dpr,y=(b.top+b.height/2-c.top)*dpr;
+      for(var i=0;i<RINGS;i++) drops.push([x,y,now+i*GAP,1.6-i*.1,.35,2.2,460,64]);
+      introEnd=now+(RINGS-1)*GAP+2.2;
+      if(!raf) raf=requestAnimationFrame(frame);
+    },450);
+  });
+
+  function text(str,rect,el){
+    var cs=getComputedStyle(el);
+    ctx.font=cs.fontStyle+' '+cs.fontWeight+' '+cs.fontSize+' '+cs.fontFamily;
+    if('letterSpacing' in ctx) ctx.letterSpacing=cs.letterSpacing==='normal'?'0px':cs.letterSpacing;
+    ctx.fillStyle=cs.color;ctx.textBaseline='alphabetic';
+    ctx.fillText(str,rect.left,rect.top+ctx.measureText(str).fontBoundingBoxAscent);
+  }
+  function paint(){
+    var r=cover.getBoundingClientRect(),rg=document.createRange();
+    dpr=Math.min(window.devicePixelRatio||1,2);
+    cv.width=src.width=Math.round(r.width*dpr);cv.height=src.height=Math.round(r.height*dpr);
+    ctx.setTransform(dpr,0,0,dpr,-r.left*dpr,-r.top*dpr);
+    ctx.fillStyle=getComputedStyle(document.body).backgroundColor;ctx.fillRect(r.left,r.top,r.width,r.height);
+    [].forEach.call(cover.querySelectorAll('.cover-title i'),function(i){
+      rg.selectNodeContents(i);text(i.textContent.toUpperCase(),rg.getBoundingClientRect(),i);
+    });
+    var rule=cover.querySelector('.cover-rule');
+    if(rule){var b=rule.getBoundingClientRect();ctx.fillStyle=getComputedStyle(rule).backgroundColor;ctx.fillRect(b.left,b.top,b.width,b.height);}
+    var role=cover.querySelector('.cover-role');
+    if(role){
+      var w=document.createTreeWalker(role,NodeFilter.SHOW_TEXT),n,re=/\S+/g,m;
+      while((n=w.nextNode())){re.lastIndex=0;while((m=re.exec(n.data))){
+        rg.setStart(n,m.index);rg.setEnd(n,m.index+m[0].length);text(m[0],rg.getBoundingClientRect(),role);
+      }}
+    }
+    gl.bindTexture(gl.TEXTURE_2D,tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,src);
+    gl.viewport(0,0,cv.width,cv.height);
+    dirty=false;
+  }
+  function frame(){
+    var t=clock();
+    if(intro&&introEnd&&t>introEnd) intro=false;
+    drops=drops.filter(function(q){return t-q[2]<q[5];});
+    if(!drops.length){raf=0;cover.classList.remove('gl-live');return;}
+    buf.fill(0);kbuf.fill(0);
+    drops.forEach(function(q,i){buf.set(q.slice(0,4),i*4);kbuf.set([q[4],q[5],q[6],q[7]],i*4);});
+    gl.uniform2f(U.res,cv.width,cv.height);gl.uniform1f(U.now,t);gl.uniform1f(U.dpr,dpr);gl.uniform4fv(U.d,buf);gl.uniform4fv(U.k,kbuf);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    if(!cover.classList.contains('gl-live')) cover.classList.add('gl-live');
+    raf=requestAnimationFrame(frame);
+  }
+  function drop(e,force){
+    if(!ready||intro) return;
+    if(dirty) paint();
+    var r=cv.getBoundingClientRect(),x=(e.clientX-r.left)*dpr,y=(e.clientY-r.top)*dpr,t=clock(),s;
+    if(force){s=1.1;}
+    else{
+      if(last){var dist=Math.hypot(x-last[0],y-last[1]);if(dist<26*dpr&&t-last[2]<.06) return;s=Math.min(1,Math.max(.3,dist/(70*dpr)));}
+      else s=.5;
+    }
+    last=[x,y,t,s,2,2.4,300,40];drops.push(last);
+    if(drops.length>N) drops.shift();
+    if(!raf) raf=requestAnimationFrame(frame);
+  }
+  cover.addEventListener('pointermove',function(e){drop(e,false);},{passive:true});
+  cover.addEventListener('pointerdown',function(e){drop(e,true);},{passive:true});
+  cover.addEventListener('pointerleave',function(){last=null;});
+  window.addEventListener('resize',function(){dirty=true;drops=[];});
+  if(document.fonts) document.fonts.addEventListener&&document.fonts.addEventListener('loadingdone',function(){dirty=true;});
 })();
 </script>
 <script>document.querySelectorAll('img[data-same]').forEach(function(i){var s=document.querySelector('img[data-key="'+i.dataset.same+'"]');if(s)i.src=s.src;});</script>
